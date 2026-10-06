@@ -85,15 +85,10 @@ struct OnboardingView: View {
                         .background(AppTheme.gold)
                 }
 
-                Button(action: onFinish) {
-                    Text("Not now")
-                        .font(.app(16, .medium))
-                        .foregroundColor(OnboardingPalette.secondaryText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                }
-                .opacity(step == .camera ? 1 : 0)
-                .disabled(step != .camera)
+                // No skip on the camera step: App Review (5.1.1) wants the screen before a
+                // permission prompt to say "Continue" and lead straight to the system prompt,
+                // where people can still decline. Kept as space so the layout doesn't jump.
+                Color.clear.frame(height: 47)
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 8)
@@ -170,7 +165,7 @@ struct OnboardingView: View {
         switch step {
         case .demo: return String(localized: "Point at any price.")
         case .home: return String(localized: "Your home currency.")
-        case .camera: return String(localized: "Allow the camera.")
+        case .camera: return String(localized: "Scan with your camera.")
         }
     }
 
@@ -186,7 +181,7 @@ struct OnboardingView: View {
         switch step {
         case .demo: return String(localized: "Continue")
         case .home: return needsCameraStep ? String(localized: "Continue") : String(localized: "Get started")
-        case .camera: return String(localized: "Allow camera")
+        case .camera: return String(localized: "Continue")
         }
     }
 
