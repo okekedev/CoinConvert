@@ -332,7 +332,10 @@ struct ConverterTab: View {
             if let amount = newValue {
                 convertedAmount = convert(amount)
                 if ReviewPrompt.recordSuccessfulScan() {
-                    requestReview()
+                    // Let the converted price land first, then ask.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        requestReview()
+                    }
                 }
             }
         }
