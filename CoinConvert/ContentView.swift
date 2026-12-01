@@ -15,17 +15,9 @@ struct ContentView: View {
     var body: some View {
         Group {
             if storeManager.isPro || storeManager.hasCheckedEntitlements {
+                // Free users use the app freely; the paywall opens only when they try a
+                // scan past today's free scans (or tap Unlock in Settings).
                 mainTabs
-                    // Non-subscribers can see the home screen; any tap asks them to subscribe.
-                    .overlay {
-                        if !storeManager.isPro {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture { showPaywall = true }
-                                .accessibilityLabel("Subscribe to use Tagwise")
-                                .accessibilityAddTraits(.isButton)
-                        }
-                    }
                     .fullScreenCover(isPresented: $showPaywall) {
                         PaywallView(onClose: { showPaywall = false })
                             .environmentObject(storeManager)
@@ -58,11 +50,11 @@ struct ContentView: View {
     private var mainTabs: some View {
         VStack(spacing: 0) {
             TabView(selection: $selectedTab) {
-                ConverterTab(mode: $converterMode)
+                ConverterTab(mode: $converterMode, onScanLimitReached: { showPaywall = true })
                     .toolbar(.hidden, for: .tabBar)
                     .tag(AppTab.convert)
 
-                SettingsView(selectedTab: $selectedTab)
+                SettingsView(selectedTab: $selectedTab, onUnlock: { showPaywall = true })
                     .toolbar(.hidden, for: .tabBar)
                     .tag(AppTab.settings)
             }
@@ -270,6 +262,7 @@ struct ConverterTab: View {
     @EnvironmentObject var currencyManager: CurrencyManager
 
     @Binding var mode: Mode
+    var onScanLimitReached: () -> Void = {}
     @State private var calculatorDisplay = "0"
     @State private var calculatorResult: Double?
     @State private var calculatorConverted: Double?
@@ -297,7 +290,8 @@ struct ConverterTab: View {
                         onResultChanged: { updateCalculatorConversion(from: $0) }
                     )
                 case .scan:
-                    ScannerView(scannedAmount: $scannedAmount, convertedAmount: $convertedAmount, isActive: true)
+                    ScannerView(scannedAmount: $scannedAmount, convertedAmount: $convertedAmount, isActive: true,
+                                onScanLimitReached: onScanLimitReached)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -368,9 +362,8 @@ struct ConverterTab: View {
 
 // MARK: - Paywall
 
-/// Full-screen Pro screen, opened when a non-subscriber taps anything. Closing it
-/// shows the half-price lifetime offer at most once every 3 days; otherwise close
-/// just returns to the home screen.
+/// Full-screen unlock screen, opened when a free user tries a scan past today's
+/// free scans (or from Settings). One offer: a one-time lifetime unlock.
 struct PaywallView: View {
     @EnvironmentObject var storeManager: StoreManager
     let onClose: () -> Void
@@ -378,21 +371,10 @@ struct PaywallView: View {
     @State private var showPurchaseError = false
     @State private var purchaseErrorMessage = ""
     @State private var showProductLoadError = false
-    @State private var selectedProductID = StoreManager.monthlyID
-    @State private var trialEligibleIDs: Set<String> = []
-    @State private var showExitOffer = false
-    @AppStorage("exitOfferLastShown") private var exitOfferLastShown: Double = 0
-    private static let exitOfferInterval: TimeInterval = 3 * 24 * 60 * 60
 
     // Secret unlock sequence: left dot 4 times
     @State private var secretTapCount: Int = 0
     private let requiredTaps = 4
-
-    private var exitOfferAvailable: Bool {
-        storeManager.lifetimeOfferProduct != nil && storeManager.lifetimeProduct != nil
-            && (ScreenshotDemo.opensOffer
-                || Date().timeIntervalSince1970 - exitOfferLastShown >= Self.exitOfferInterval)
-    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -408,11 +390,18 @@ struct PaywallView: View {
                         .clipShape(Rectangle())
                         .shadow(color: Color.black.opacity(0.15), radius: 10, x: 0, y: 5)
 
-                    Text("Unlock Tagwise")
-                        .font(.app(30, .bold))
-                        .foregroundColor(AppTheme.primaryText)
+                    VStack(spacing: 10) {
+                        Text("Unlimited Scans")
+                            .font(.app(30, .bold))
+                            .foregroundColor(AppTheme.primaryText)
+                        Text("Free includes \(FreeScans.dailyLimit) camera scans a day. Unlock Tagwise to scan every price tag you see, on every trip. Typed conversions stay free.")
+                            .font(.app(15))
+                            .foregroundColor(AppTheme.secondaryText)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 32)
 
-                    plans
+                    offer
 
                     Button(action: { Task { await storeManager.restorePurchases() } }) {
                         Text("Restore Purchases")
@@ -434,7 +423,7 @@ struct PaywallView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            Button(action: close) {
+            Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.app(15, .bold))
                     .foregroundColor(AppTheme.secondaryText)
@@ -447,29 +436,6 @@ struct PaywallView: View {
         }
         .font(.app(17))
         .background(AppTheme.background)
-        .task(id: storeManager.products.map(\.id)) {
-            await loadTrialEligibility()
-            if ScreenshotDemo.opensOffer && exitOfferAvailable { close() }
-        }
-        .fullScreenCover(isPresented: $showExitOffer, onDismiss: {
-            if !storeManager.isPro { onClose() }
-        }) {
-            if let regular = storeManager.lifetimeProduct, let offer = storeManager.lifetimeOfferProduct {
-                ExitOfferView(regular: regular, offer: offer) {
-                    Task {
-                        do {
-                            if try await storeManager.purchase(offer) { showExitOffer = false }
-                        } catch {
-                            purchaseErrorMessage = String(localized: "Couldn't complete the purchase. Try again.")
-                            showPurchaseError = true
-                        }
-                    }
-                } onDecline: {
-                    showExitOffer = false
-                }
-                .environmentObject(storeManager)
-            }
-        }
         .alert("Purchase Error", isPresented: $showPurchaseError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -477,25 +443,20 @@ struct PaywallView: View {
         }
     }
 
-    private func close() {
-        guard exitOfferAvailable else {
-            onClose()
-            return
-        }
-        exitOfferLastShown = Date().timeIntervalSince1970
-        showExitOffer = true
-    }
-
     @ViewBuilder
-    private var plans: some View {
-        if let product = selectedProduct {
-            VStack(spacing: 10) {
-                ForEach(storeManager.planProducts, id: \.id) { option in
-                    PlanOptionRow(product: option, badge: planBadge(for: option), isSelected: option.id == product.id)
-                        .onTapGesture { selectedProductID = option.id }
-                }
+    private var offer: some View {
+        if let product = storeManager.unlockProduct {
+            VStack(spacing: 6) {
+                Text(product.displayPrice)
+                    .font(.app(44, .bold))
+                    .foregroundColor(AppTheme.primaryText)
+                Text("Lifetime unlock")
+                    .font(.app(14, .semibold))
+                    .foregroundColor(AppTheme.darkGold)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 14)
+            .overlay(Rectangle().stroke(AppTheme.gold, lineWidth: 2))
 
             Button(action: {
                 Task {
@@ -511,7 +472,7 @@ struct PaywallView: View {
                     if storeManager.isLoading {
                         ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .white))
                     } else {
-                        Text(purchaseButtonTitle(for: product))
+                        Text("Unlock Forever for \(product.displayPrice)")
                             .font(.app(18, .bold))
                     }
                 }
@@ -525,14 +486,14 @@ struct PaywallView: View {
             .disabled(storeManager.isLoading)
             .padding(.horizontal, 24)
 
-            Text(purchaseDisclosure(for: product))
+            Text("One-time purchase, no subscription.")
                 .font(.app(11))
                 .foregroundColor(AppTheme.secondaryText.opacity(0.8))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
         } else if showProductLoadError {
             VStack(spacing: 16) {
-                Text("Couldn't load plans. Check your connection.")
+                Text("Couldn't load the price. Check your connection.")
                     .font(.app(15, .semibold))
                     .foregroundColor(AppTheme.secondaryText)
                 Button(action: {
@@ -540,7 +501,7 @@ struct PaywallView: View {
                     Task {
                         await storeManager.loadProducts()
                         try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        if storeManager.products.isEmpty { showProductLoadError = true }
+                        if storeManager.unlockProduct == nil { showProductLoadError = true }
                     }
                 }) {
                     Text("Try again")
@@ -558,7 +519,7 @@ struct PaywallView: View {
                 .onAppear {
                     Task {
                         try? await Task.sleep(nanoseconds: 5_000_000_000)
-                        if storeManager.products.isEmpty { showProductLoadError = true }
+                        if storeManager.unlockProduct == nil { showProductLoadError = true }
                     }
                 }
         }
@@ -576,53 +537,6 @@ struct PaywallView: View {
             }
         }
         .padding(.bottom, 30)
-    }
-
-    // MARK: Plan helpers
-
-    private var selectedProduct: Product? {
-        storeManager.planProducts.first { $0.id == selectedProductID } ?? storeManager.planProducts.first
-    }
-
-    private func planBadge(for product: Product) -> String? {
-        switch product.id {
-        case StoreManager.monthlyID: return String(localized: "Most Popular")
-        case StoreManager.lifetimeID: return String(localized: "Best Value")
-        default: return nil
-        }
-    }
-
-    private func trialText(for product: Product) -> String? {
-        guard trialEligibleIDs.contains(product.id),
-              let offer = product.subscription?.introductoryOffer,
-              offer.paymentMode == .freeTrial else { return nil }
-        return String(localized: "Free for \(offer.period.durationText)")
-    }
-
-    private func purchaseButtonTitle(for product: Product) -> String {
-        if product.id == StoreManager.lifetimeID { return String(localized: "Unlock Forever") }
-        return trialText(for: product) == nil ? String(localized: "Subscribe") : String(localized: "Start Free Trial")
-    }
-
-    private func purchaseDisclosure(for product: Product) -> String {
-        guard let period = product.subscription?.subscriptionPeriod else {
-            return String(localized: "One-time purchase of \(product.displayPrice). No subscription.")
-        }
-        let renewal = "\(product.displayPrice) / \(period.unitLabel)"
-        let lead = trialText(for: product).map { String(localized: "\($0), then \(renewal).") } ?? "\(renewal)."
-        return lead + " " + String(localized: "Auto-renews, cancel anytime.")
-    }
-
-    private func loadTrialEligibility() async {
-        var eligible: Set<String> = []
-        for product in storeManager.products {
-            if let subscription = product.subscription,
-               subscription.introductoryOffer != nil,
-               await subscription.isEligibleForIntroOffer {
-                eligible.insert(product.id)
-            }
-        }
-        trialEligibleIDs = eligible
     }
 
     private func handleSecretTap(_ dotIndex: Int) {
@@ -772,192 +686,5 @@ enum ReviewPrompt {
         defaults.set(now.timeIntervalSince1970, forKey: lastAskedKey)
         defaults.set([Double](), forKey: scanDaysKey)
         return true
-    }
-}
-
-// MARK: - Exit Offer
-
-struct ExitOfferView: View {
-    @EnvironmentObject var storeManager: StoreManager
-    let regular: Product
-    let offer: Product
-    let onPurchase: () -> Void
-    let onDecline: () -> Void
-
-    private var percentOff: Int {
-        guard regular.price > 0 else { return 0 }
-        let ratio = NSDecimalNumber(decimal: offer.price / regular.price).doubleValue
-        return Int(((1 - ratio) * 100).rounded())
-    }
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-
-            LowPolyLogo()
-                .frame(width: 110, height: 110)
-
-            Text("Wait — one-time offer")
-                .font(.app(14, .semibold))
-                .foregroundColor(AppTheme.darkGold)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(AppTheme.lightGold.opacity(0.35))
-
-            Text("\(percentOff)% off Lifetime")
-                .font(.app(36, .bold))
-                .foregroundColor(AppTheme.primaryText)
-                .multilineTextAlignment(.center)
-
-            Text("Unlock camera scanning forever.\nPay once. No subscription.")
-                .font(.app(16))
-                .foregroundColor(AppTheme.secondaryText)
-                .multilineTextAlignment(.center)
-
-            // Price card, styled like the plan rows on the Pro screen.
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text(regular.displayPrice)
-                    .font(.app(22))
-                    .strikethrough()
-                    .foregroundColor(AppTheme.secondaryText)
-                Text(offer.displayPrice)
-                    .font(.app(44, .bold))
-                    .foregroundColor(AppTheme.primaryText)
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 14)
-            .overlay(Rectangle().stroke(AppTheme.gold, lineWidth: 2))
-            .padding(.top, 6)
-
-            Spacer()
-
-            Button(action: onPurchase) {
-                Group {
-                    if storeManager.isLoading {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    } else {
-                        Text("Unlock Forever for \(offer.displayPrice)")
-                            .font(.app(18, .bold))
-                    }
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(LinearGradient(colors: [AppTheme.gold, AppTheme.darkGold], startPoint: .top, endPoint: .bottom))
-            }
-            .disabled(storeManager.isLoading)
-            .padding(.horizontal, 24)
-
-            Text("One-time purchase. No subscription.")
-                .font(.app(11))
-                .foregroundColor(AppTheme.secondaryText.opacity(0.8))
-
-            Button("No thanks", action: onDecline)
-                .font(.app(15))
-                .foregroundColor(AppTheme.secondaryText)
-                .padding(.bottom, 24)
-        }
-        .padding(.horizontal)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppTheme.background)
-    }
-}
-
-// MARK: - Plan Option Row
-
-struct PlanOptionRow: View {
-    let product: Product
-    let badge: String?
-    let isSelected: Bool
-
-    /// Our own plan names (translated), not App Store Connect's display names,
-    /// which can't be edited once a subscription is approved.
-    private var planName: String {
-        switch product.id {
-        case StoreManager.weeklyID: return String(localized: "Weekly")
-        case StoreManager.monthlyID: return String(localized: "Monthly")
-        default: return String(localized: "Lifetime")
-        }
-    }
-
-    private var periodText: String {
-        guard let period = product.subscription?.subscriptionPeriod else { return String(localized: "one time") }
-        return String(localized: "per \(period.unitLabel)")
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.app(22))
-                .foregroundColor(isSelected ? AppTheme.gold : AppTheme.secondaryText.opacity(0.5))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(planName)
-                    .font(.app(16, .semibold))
-                    .foregroundColor(AppTheme.primaryText)
-                if let badge {
-                    Text(badge)
-                        .font(.app(11, .bold))
-                        .foregroundColor(AppTheme.darkGold)
-                }
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(product.displayPrice)
-                    .font(.app(17, .bold))
-                    .foregroundColor(AppTheme.primaryText)
-                Text(periodText)
-                    .font(.app(12))
-                    .foregroundColor(AppTheme.secondaryText)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(AppTheme.cardBackground)
-        .overlay(
-            Rectangle()
-                .stroke(isSelected ? AppTheme.gold : AppTheme.secondaryText.opacity(0.2), lineWidth: isSelected ? 2 : 1)
-        )
-        .cornerRadius(AppTheme.cornerRadius)
-        .contentShape(Rectangle())
-    }
-}
-
-private extension Product.SubscriptionPeriod.Unit {
-    var label: String {
-        switch self {
-        case .day: return String(localized: "day")
-        case .week: return String(localized: "week")
-        case .month: return String(localized: "month")
-        case .year: return String(localized: "year")
-        @unknown default: return String(localized: "period")
-        }
-    }
-}
-
-private extension Product.SubscriptionPeriod {
-    /// Billing unit for "per week" / "$0.99 / week". StoreKit can report a one-week
-    /// period as 7 days, so whole weeks of days are shown as weeks.
-    var unitLabel: String {
-        if unit == .day && value % 7 == 0 { return Unit.week.label }
-        return unit.label
-    }
-
-    /// "3 days", "1 week" in the user's language.
-    var durationText: String {
-        var components = DateComponents()
-        switch unit {
-        case .day: components.day = value
-        case .week: components.weekOfMonth = value
-        case .month: components.month = value
-        case .year: components.year = value
-        @unknown default: components.day = value
-        }
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .full
-        return formatter.string(from: components) ?? "\(value)"
     }
 }

@@ -19,20 +19,19 @@ class StoreManager: ObservableObject {
     @Published var secretUnlocked: Bool = false  // Secret unlock - persists until app force-close
 
     // MARK: - Product IDs
-    // Monthly keeps its original ID so existing subscribers stay Pro.
-    // Weekly and monthly share one subscription group; lifetime is non-consumable.
+    // Weekly, monthly and the original lifetime are no longer sold, but anyone who
+    // owns or subscribes to one of them keeps Pro, so every ID still counts below.
     static let weeklyID = "com.christianokeke.liveexchange.pro.weekly"
     static let monthlyID = "com.christianokeke.liveexchange.pro.monthly"
     static let lifetimeID = "com.christianokeke.liveexchange.pro.lifetime"
-    // Half-price lifetime, only shown as the one-time offer when someone leaves the paywall.
     static let lifetimeOfferID = "com.christianokeke.liveexchange.pro.lifetime.offer"
     static let productIDs = [weeklyID, monthlyID, lifetimeID, lifetimeOfferID]
     static let lifetimeIDs: Set<String> = [lifetimeID, lifetimeOfferID]
 
-    /// Plans listed on the main paywall (excludes the exit offer).
-    var planProducts: [Product] { products.filter { $0.id != Self.lifetimeOfferID } }
-    var lifetimeProduct: Product? { products.first { $0.id == Self.lifetimeID } }
-    var lifetimeOfferProduct: Product? { products.first { $0.id == Self.lifetimeOfferID } }
+    /// The one thing the paywall sells: a one-time lifetime unlock (non-consumable).
+    /// Its price is whatever App Store Connect has set for this ID.
+    static let unlockID = lifetimeOfferID
+    var unlockProduct: Product? { products.first { $0.id == Self.unlockID } }
 
     // MARK: - Transaction Updates
     private var updateListenerTask: Task<Void, Error>? = nil
@@ -57,8 +56,8 @@ class StoreManager: ObservableObject {
         defer { isLoading = false }
 
         do {
-            let loadedProducts = try await Product.products(for: Self.productIDs)
-                .sorted { Self.productIDs.firstIndex(of: $0.id)! < Self.productIDs.firstIndex(of: $1.id)! }
+            // Only the unlock is offered; the older products are still checked in updateProStatus().
+            let loadedProducts = try await Product.products(for: [Self.unlockID])
 
             DispatchQueue.main.async {
                 self.products = loadedProducts
@@ -186,6 +185,26 @@ class StoreManager: ObservableObject {
         case .verified(let safe):
             return safe
         }
+    }
+}
+
+// MARK: - Free Scans
+
+/// Free users get a few camera scans a day; typed conversions are always free and
+/// unlimited. The count lives in UserDefaults and starts over at local midnight.
+enum FreeScans {
+    static let dailyLimit = 5
+    static let countKey = "freeScans.count"
+    static let dayKey = "freeScans.day"
+
+    /// Start of the local day, as stored under `dayKey`.
+    static func today(_ now: Date = Date()) -> Double {
+        Calendar.current.startOfDay(for: now).timeIntervalSince1970
+    }
+
+    /// Free scans left today, given the stored count and the day it was counted on.
+    static func remaining(count: Int, day: Double, now: Date = Date()) -> Int {
+        day == today(now) ? max(dailyLimit - count, 0) : dailyLimit
     }
 }
 

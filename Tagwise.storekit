@@ -18,13 +18,13 @@
       "type": "NonConsumable"
     },
     {
-      "displayPrice": "14.99",
+      "displayPrice": "9.99",
       "familyShareable": false,
       "internalID": "8A27B40A-74B9-4DF6-A1F5-F7CB9EFD5372",
       "localizations": [
         {
-          "description": "Unlock camera scanning forever.",
-          "displayName": "Lifetime",
+          "description": "Unlimited camera scans, forever. One-time purchase.",
+          "displayName": "Lifetime Unlock",
           "locale": "en_US"
         }
       ],

@@ -7,6 +7,8 @@ struct SettingsView: View {
     @EnvironmentObject var currencyManager: CurrencyManager
     @EnvironmentObject var locationDetector: LocationCurrencyDetector
     @Binding var selectedTab: Int
+    /// Opens the unlock screen (presented by ContentView).
+    var onUnlock: () -> Void = {}
     @State private var showingHomePicker = false
 
     var body: some View {
@@ -87,16 +89,19 @@ struct SettingsView: View {
                             }
                         }
                     } else {
-                        // Non-subscribers only see this; tapping anything opens the Pro screen.
-                        HStack {
-                            Label("Pro", systemImage: "star")
-                            Spacer()
-                            Text("Not subscribed")
-                                .foregroundColor(AppTheme.secondaryText)
+                        // Free users: a few camera scans a day. This opens the unlock screen.
+                        Button(action: onUnlock) {
+                            HStack {
+                                Label("Unlock Unlimited Scans", systemImage: "star")
+                                    .foregroundColor(AppTheme.primaryText)
+                                Spacer()
+                                Text("Free")
+                                    .foregroundColor(AppTheme.secondaryText)
+                            }
                         }
                     }
                 } header: {
-                    Text("Subscription")
+                    Text("Pro")
                 }
                 .listRowBackground(AppTheme.secondaryBackground)
 

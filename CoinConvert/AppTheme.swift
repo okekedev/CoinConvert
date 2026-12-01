@@ -127,7 +127,7 @@ extension Font {
 /// Launch arguments for App Store screenshots (debug builds only; inert in release):
 /// `-demoPro YES` unlock, `-demoMode scan`, `-demoScanAmount 24.5` printed tag instead of
 /// the camera, `-demoCalculator 86.4` preset calculator value, `-demoPicker YES` open the
-/// currency list, `-demoPaywall YES` open the Pro screen, `-demoOffer YES` then press close,
+/// currency list, `-demoPaywall YES` open the unlock screen,
 /// `-demoScanImage /path.png` a real camera frame (with its own brackets) behind the scanner.
 enum ScreenshotDemo {
     #if DEBUG
@@ -148,7 +148,6 @@ enum ScreenshotDemo {
     static var opensPaywall: Bool { defaults.bool(forKey: "demoPaywall") }
     /// A real camera frame (file path) shown in place of the live camera.
     static var scanImage: UIImage? { defaults.string(forKey: "demoScanImage").flatMap(UIImage.init(contentsOfFile:)) }
-    static var opensOffer: Bool { defaults.bool(forKey: "demoOffer") }
     private static func positive(_ value: Double) -> Double? { value > 0 ? value : nil }
     #else
     static let isPro = false
@@ -158,6 +157,5 @@ enum ScreenshotDemo {
     static let opensPicker = false
     static let opensPaywall = false
     static let scanImage: UIImage? = nil
-    static let opensOffer = false
     #endif
 }

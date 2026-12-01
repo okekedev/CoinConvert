@@ -5,11 +5,17 @@ import Vision
 struct ScannerView: View {
     @EnvironmentObject var exchangeRateManager: ExchangeRateManager
     @EnvironmentObject var currencyManager: CurrencyManager
+    @EnvironmentObject var storeManager: StoreManager
     @StateObject private var cameraManager = CameraManager()
 
     @Binding var scannedAmount: Double?
     @Binding var convertedAmount: Double?
     var isActive: Bool
+    /// Called when a free user tries a scan after using up today's free scans.
+    var onScanLimitReached: () -> Void = {}
+
+    @AppStorage(FreeScans.countKey) private var freeScanCount = 0
+    @AppStorage(FreeScans.dayKey) private var freeScanDay: Double = 0
 
     // Bracket dimensions (visual guide)
     private let bracketWidth: CGFloat = 300
@@ -129,8 +135,14 @@ struct ScannerView: View {
                 cameraManager.stopSession()
             }
         }
+        .overlay(alignment: .bottom) { freeScansHint }
         .onChange(of: cameraManager.recognizedAmount) { _, newAmount in
             if isActive, let amount = newAmount {
+                // Past today's free scans, a new price opens the paywall instead of converting.
+                guard useScan() else {
+                    onScanLimitReached()
+                    return
+                }
                 withAnimation(.snappy(duration: 0.35)) {
                     scannedAmount = amount
                     convertedAmount = exchangeRateManager.convert(
@@ -146,6 +158,51 @@ struct ScannerView: View {
 }
 
 extension ScannerView {
+    private var freeScansLeft: Int {
+        FreeScans.remaining(count: freeScanCount, day: freeScanDay)
+    }
+
+    /// Counts one free scan. Returns false when a free user has none left today.
+    private func useScan() -> Bool {
+        if storeManager.isPro { return true }
+        let today = FreeScans.today()
+        if freeScanDay != today {
+            freeScanDay = today
+            freeScanCount = 0
+        }
+        guard freeScanCount < FreeScans.dailyLimit else { return false }
+        freeScanCount += 1
+        return true
+    }
+
+    /// A quiet note once a free user is down to 2 or fewer scans for the day.
+    @ViewBuilder
+    private var freeScansHint: some View {
+        let left = freeScansLeft
+        if !storeManager.isPro, left <= 2, cameraStatus != .denied, cameraStatus != .restricted {
+            Group {
+                if left == 0 {
+                    Button(action: onScanLimitReached) {
+                        hintLabel(Text("No free scans left today · Unlock unlimited"))
+                    }
+                } else {
+                    hintLabel(left == 1 ? Text("1 free scan left today") : Text("\(left) free scans left today"))
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func hintLabel(_ text: Text) -> some View {
+        text
+            .font(.app(12, .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.45), in: Rectangle())
+    }
+
     /// The bracket area in view coordinates, padded slightly. Only text in here is read.
     func scanRect(in size: CGSize) -> CGRect {
         let width = bracketWidth + regionPadding * 2
