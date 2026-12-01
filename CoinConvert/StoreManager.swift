@@ -191,20 +191,25 @@ class StoreManager: ObservableObject {
 // MARK: - Free Scans
 
 /// Free users get a few camera scans a day; typed conversions are always free and
-/// unlimited. The count lives in UserDefaults and starts over at local midnight.
+/// unlimited. The count lives in UserDefaults under the local calendar date, so it
+/// starts over at local midnight and a time-zone change on the same date keeps it.
+/// A sweep over a shelf counts once: after a scan is counted, further price locks
+/// convert for free until `burstWindow` passes with no lock.
 enum FreeScans {
     static let dailyLimit = 5
+    static let burstWindow: TimeInterval = 8
     static let countKey = "freeScans.count"
-    static let dayKey = "freeScans.day"
+    static let dateKey = "freeScans.date"
 
-    /// Start of the local day, as stored under `dayKey`.
-    static func today(_ now: Date = Date()) -> Double {
-        Calendar.current.startOfDay(for: now).timeIntervalSince1970
+    /// The local calendar date, e.g. "2026-12-01", as stored under `dateKey`.
+    static func today(_ now: Date = Date()) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    /// Free scans left today, given the stored count and the day it was counted on.
-    static func remaining(count: Int, day: Double, now: Date = Date()) -> Int {
-        day == today(now) ? max(dailyLimit - count, 0) : dailyLimit
+    /// Free scans left today, given the stored count and the date it was counted on.
+    static func remaining(count: Int, date: String, now: Date = Date()) -> Int {
+        date == today(now) ? max(dailyLimit - count, 0) : dailyLimit
     }
 }
 

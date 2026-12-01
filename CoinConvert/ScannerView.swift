@@ -15,7 +15,10 @@ struct ScannerView: View {
     var onScanLimitReached: () -> Void = {}
 
     @AppStorage(FreeScans.countKey) private var freeScanCount = 0
-    @AppStorage(FreeScans.dayKey) private var freeScanDay: Double = 0
+    @AppStorage(FreeScans.dateKey) private var freeScanDate = ""
+    /// When the camera last locked a price; locks within `FreeScans.burstWindow` of
+    /// each other are one scan.
+    @State private var lastLockTime: Date = .distantPast
 
     // Bracket dimensions (visual guide)
     private let bracketWidth: CGFloat = 300
@@ -159,19 +162,27 @@ struct ScannerView: View {
 
 extension ScannerView {
     private var freeScansLeft: Int {
-        FreeScans.remaining(count: freeScanCount, day: freeScanDay)
+        FreeScans.remaining(count: freeScanCount, date: freeScanDate)
     }
 
-    /// Counts one free scan. Returns false when a free user has none left today.
+    /// Called on each price lock. A lock within `FreeScans.burstWindow` of the last
+    /// one is part of the same scan and is free; otherwise it counts one free scan.
+    /// Returns false when a free user starts a new scan with none left today.
     private func useScan() -> Bool {
         if storeManager.isPro { return true }
-        let today = FreeScans.today()
-        if freeScanDay != today {
-            freeScanDay = today
+        let now = Date()
+        if now.timeIntervalSince(lastLockTime) < FreeScans.burstWindow {
+            lastLockTime = now
+            return true
+        }
+        let today = FreeScans.today(now)
+        if freeScanDate != today {
+            freeScanDate = today
             freeScanCount = 0
         }
         guard freeScanCount < FreeScans.dailyLimit else { return false }
         freeScanCount += 1
+        lastLockTime = now
         return true
     }
 
